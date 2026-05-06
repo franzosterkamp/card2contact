@@ -1,0 +1,22 @@
+name: Feature Request
+description: Suggest a new feature or enhancement
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: Feature Request
+      description: Describe the feature and why it would be valuable
+      placeholder: |
+        ## Summary
+        Add dark mode support for the application.
+
+        ## Problem
+        Users find the bright interface straining during evening use.
+
+        ## Proposed solution
+        Add a toggle in settings that switches between light/dark themes,
+        persisting the preference in localStorage.
+    validations:
+      required: true

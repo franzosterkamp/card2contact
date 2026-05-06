@@ -1,0 +1,189 @@
+name: Preview Deployment
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, closed]
+    branches: [main]
+
+concurrency:
+  group: preview-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+  VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+  NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+  NEON_PROJECT_ID: ${{ secrets.NEON_PROJECT_ID }}
+
+jobs:
+  deploy:
+    name: Deploy Preview
+    if: github.event.action != 'closed'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    env:
+      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+
+      - name: Create Neon Branch
+        id: neon
+        run: |
+          set -euo pipefail
+          BRANCH_NAME="preview/pr-${PR_NUMBER}"
+
+          # Validate secrets are set
+          if [ -z "${NEON_API_KEY:-}" ] || [ -z "${NEON_PROJECT_ID:-}" ]; then
+            echo "::error::NEON_API_KEY and NEON_PROJECT_ID secrets must be configured"
+            exit 1
+          fi
+
+          # List branches and check if one already exists for this PR
+          BRANCHES_RESPONSE=$(curl -s --fail-with-body \
+            "https://console.neon.tech/api/v2/projects/${NEON_PROJECT_ID}/branches" \
+            -H "Authorization: Bearer ${NEON_API_KEY}" \
+            -H "Accept: application/json")
+
+          BRANCH_ID=$(echo "$BRANCHES_RESPONSE" | jq -r ".branches[] | select(.name == \"${BRANCH_NAME}\") | .id // empty")
+
+          # Resolve default branch as parent (isolates preview from production data)
+          DEFAULT_BRANCH_ID=$(echo "$BRANCHES_RESPONSE" | jq -r '.branches[] | select(.default == true) | .id // empty')
+          if [ -z "$DEFAULT_BRANCH_ID" ]; then
+            echo "::error::No default Neon branch found. A default branch must be configured."
+            exit 1
+          fi
+
+          if [ -z "$BRANCH_ID" ]; then
+            echo "Creating new branch: $BRANCH_NAME (parent: default/$DEFAULT_BRANCH_ID)"
+            CREATE_RESPONSE=$(curl -s --fail-with-body -X POST \
+              "https://console.neon.tech/api/v2/projects/${NEON_PROJECT_ID}/branches" \
+              -H "Authorization: Bearer ${NEON_API_KEY}" \
+              -H "Content-Type: application/json" \
+              -d "{
+                \"branch\": { \"name\": \"${BRANCH_NAME}\", \"parent_id\": \"${DEFAULT_BRANCH_ID}\" },
+                \"endpoints\": [{ \"type\": \"read_write\" }]
+              }")
+            BRANCH_ID=$(echo "$CREATE_RESPONSE" | jq -r '.branch.id')
+
+            if [ -z "$BRANCH_ID" ] || [ "$BRANCH_ID" = "null" ]; then
+              echo "::error::Failed to create Neon branch. Response: $CREATE_RESPONSE"
+              exit 1
+            fi
+            echo "Created branch: $BRANCH_ID"
+            echo "is_new=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Branch already exists: $BRANCH_ID"
+            echo "is_new=false" >> "$GITHUB_OUTPUT"
+          fi
+
+          # Discover database name and role from the branch
+          DB_NAME=$(curl -s --fail-with-body \
+            "https://console.neon.tech/api/v2/projects/${NEON_PROJECT_ID}/branches/${BRANCH_ID}/databases" \
+            -H "Authorization: Bearer ${NEON_API_KEY}" \
+            -H "Accept: application/json" \
+            | jq -r '.databases[0].name')
+
+          ROLE_NAME=$(curl -s --fail-with-body \
+            "https://console.neon.tech/api/v2/projects/${NEON_PROJECT_ID}/branches/${BRANCH_ID}/roles" \
+            -H "Authorization: Bearer ${NEON_API_KEY}" \
+            -H "Accept: application/json" \
+            | jq -r '[.roles[] | select(.name != "web_access")] | first | .name')
+
+          echo "Using database=$DB_NAME role=$ROLE_NAME"
+
+          # Get pooled connection URI for Prisma
+          URI_RESPONSE=$(curl -s --fail-with-body \
+            "https://console.neon.tech/api/v2/projects/${NEON_PROJECT_ID}/connection_uri?branch_id=${BRANCH_ID}&database_name=${DB_NAME}&role_name=${ROLE_NAME}&pooled=true" \
+            -H "Authorization: Bearer ${NEON_API_KEY}" \
+            -H "Accept: application/json")
+
+          DB_URL=$(echo "$URI_RESPONSE" | jq -r '.uri')
+
+          if [ -z "$DB_URL" ] || [ "$DB_URL" = "null" ]; then
+            echo "::error::Failed to get connection URI. Response: $URI_RESPONSE"
+            exit 1
+          fi
+
+          echo "::add-mask::${DB_URL}"
+          echo "db_url=${DB_URL}" >> "$GITHUB_OUTPUT"
+          echo "Neon branch ready: $BRANCH_ID"
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Vercel CLI
+        run: npm install -g vercel
+
+      - name: Deploy
+        id: deploy
+        env:
+          NEON_DB_URL: ${{ steps.neon.outputs.db_url }}
+        run: |
+          ALIAS_URL="https://pr-${PR_NUMBER}-agentic-starter.vercel.app"
+          DEPLOYMENT_URL=$(vercel deploy \
+            --env DATABASE_URL="$NEON_DB_URL" \
+            --env BETTER_AUTH_URL="$ALIAS_URL" \
+            --build-env DATABASE_URL="$NEON_DB_URL" \
+            --build-env BETTER_AUTH_URL="$ALIAS_URL" \
+            --token="$VERCEL_TOKEN" --scope="$VERCEL_ORG_ID")
+          echo "url=$DEPLOYMENT_URL" >> "$GITHUB_OUTPUT"
+
+      - name: Alias
+        env:
+          DEPLOYMENT_URL: ${{ steps.deploy.outputs.url }}
+        run: vercel alias set "$DEPLOYMENT_URL" "pr-${PR_NUMBER}-agentic-starter.vercel.app" --token="$VERCEL_TOKEN" --scope="$VERCEL_ORG_ID"
+
+      - name: Comment on PR
+        uses: marocchino/sticky-pull-request-comment@v2
+        with:
+          header: preview-url
+          message: |
+            **Preview Deployment**
+            :rocket: https://pr-${{ github.event.pull_request.number }}-agentic-starter.vercel.app
+
+  cleanup:
+    name: Cleanup Preview
+    if: github.event.action == 'closed'
+    runs-on: ubuntu-latest
+    env:
+      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+    steps:
+      - name: Install Vercel CLI
+        run: npm install -g vercel
+
+      - name: Remove Alias
+        run: vercel alias rm "pr-${PR_NUMBER}-agentic-starter.vercel.app" --yes --token="$VERCEL_TOKEN" --scope="$VERCEL_ORG_ID"
+        continue-on-error: true
+
+      - name: Delete Neon Branch
+        run: |
+          BRANCH_NAME="preview/pr-${PR_NUMBER}"
+
+          BRANCH_ID=$(curl -sf \
+            "https://console.neon.tech/api/v2/projects/${NEON_PROJECT_ID}/branches" \
+            -H "Authorization: Bearer ${NEON_API_KEY}" \
+            | jq -r ".branches[] | select(.name == \"${BRANCH_NAME}\") | .id")
+
+          if [ -n "$BRANCH_ID" ] && [ "$BRANCH_ID" != "null" ]; then
+            curl -sf -X DELETE \
+              "https://console.neon.tech/api/v2/projects/${NEON_PROJECT_ID}/branches/${BRANCH_ID}" \
+              -H "Authorization: Bearer ${NEON_API_KEY}"
+            echo "Deleted Neon branch: $BRANCH_ID"
+          else
+            echo "No Neon branch found to delete"
+          fi
+        continue-on-error: true

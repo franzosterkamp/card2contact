@@ -1,0 +1,74 @@
+name: Neon Branch Cleanup
+
+on:
+  pull_request:
+    types: [closed]
+    branches: [main]
+
+jobs:
+  delete-neon-branches:
+    name: Delete Neon Branches
+    runs-on: ubuntu-latest
+    env:
+      NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+      NEON_PROJECT_ID: ${{ secrets.NEON_PROJECT_ID }}
+    steps:
+      - name: Find and delete Neon branches
+        continue-on-error: true
+        env:
+          GIT_BRANCH: ${{ github.event.pull_request.head.ref }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+
+          # Collect all possible Neon branch names for this PR
+          # Neon integration creates branches as "preview/{git-branch}"
+          SEARCH_NAMES=(
+            "$GIT_BRANCH"
+            "preview/${GIT_BRANCH}"
+            "preview/pr-${PR_NUMBER}"
+          )
+
+          echo "Searching for Neon branches to delete:"
+          for name in "${SEARCH_NAMES[@]}"; do
+            echo "  - $name"
+          done
+
+          # Fetch all branches from Neon
+          BRANCHES=$(curl -sf \
+            "https://console.neon.tech/api/v2/projects/${NEON_PROJECT_ID}/branches" \
+            -H "Authorization: Bearer ${NEON_API_KEY}" \
+            -H "Accept: application/json")
+
+          if [ -z "$BRANCHES" ]; then
+            echo "Failed to list Neon branches"
+            exit 1
+          fi
+
+          DELETED=0
+
+          for SEARCH_NAME in "${SEARCH_NAMES[@]}"; do
+            BRANCH_ID=$(echo "$BRANCHES" | jq -r --arg name "$SEARCH_NAME" \
+              '.branches[] | select(.name == $name) | .id // empty')
+
+            if [ -z "$BRANCH_ID" ]; then
+              echo "No Neon branch found for '$SEARCH_NAME' — skipping"
+              continue
+            fi
+
+            echo "Deleting Neon branch: $SEARCH_NAME (ID: $BRANCH_ID)"
+
+            DELETE_CODE=$(curl -s -o /dev/null -w "%{http_code}" -X DELETE \
+              -H "Authorization: Bearer ${NEON_API_KEY}" \
+              "https://console.neon.tech/api/v2/projects/${NEON_PROJECT_ID}/branches/${BRANCH_ID}")
+
+            if [ "$DELETE_CODE" -eq 200 ] || [ "$DELETE_CODE" -eq 204 ]; then
+              echo "  Deleted successfully"
+              DELETED=$((DELETED + 1))
+            else
+              echo "  Failed to delete (HTTP $DELETE_CODE)"
+            fi
+          done
+
+          echo ""
+          echo "Cleanup complete: $DELETED branch(es) deleted"

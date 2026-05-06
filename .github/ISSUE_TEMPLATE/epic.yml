@@ -1,0 +1,29 @@
+name: Epic
+description: Create an epic to track a large body of work
+title: "[Epic]: "
+labels: ["epic"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: Epic
+      description: Describe the epic, its goals, and acceptance criteria
+      placeholder: |
+        ## Summary
+        Implement user authentication system.
+
+        ## Goals
+        - Secure login/logout flow
+        - OAuth integration (GitHub, Google)
+        - Session management
+
+        ## Acceptance criteria
+        - [ ] Users can sign up with email
+        - [ ] Users can log in via OAuth
+        - [ ] Sessions expire after 7 days
+
+        ## Related issues
+        - #12 - Login page UI
+        - #13 - OAuth setup
+    validations:
+      required: true

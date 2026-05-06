@@ -1,0 +1,66 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(git -C /home/franz/projects/agentic-starter status --short)"
+    ]
+  },
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "FILE=$(cat | grep -o '\"file_path\"[[:space:]]*:[[:space:]]*\"[^\"]*\"' | sed 's/\"file_path\"[[:space:]]*:[[:space:]]*\"//;s/\"$//'); [ -n \"$FILE\" ] && pnpm biome check --write --unsafe \"$FILE\" 2>&1 || true",
+            "timeout": 15000
+          }
+        ]
+      },
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "FILE=$(cat | grep -o '\"file_path\"[[:space:]]*:[[:space:]]*\"[^\"]*\"' | sed 's/\"file_path\"[[:space:]]*:[[:space:]]*\"//;s/\"$//'); if echo \"$FILE\" | grep -q 'schema.prisma'; then pnpm db:types 2>&1; fi",
+            "timeout": 30000
+          }
+        ]
+      },
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "FILE=$(cat | grep -o '\"file_path\"[[:space:]]*:[[:space:]]*\"[^\"]*\"' | sed 's/\"file_path\"[[:space:]]*:[[:space:]]*\"//;s/\"$//'); if echo \"$FILE\" | grep -q 'schema.prisma'; then DIFF=$(pnpm prisma migrate diff --from-migrations prisma/migrations --to-schema-datamodel prisma/schema.prisma --exit-code 2>&1) || pnpm prisma migrate dev --name \"auto-$(date +%Y%m%d-%H%M%S)\" --create-only 2>&1; fi",
+            "timeout": 60000
+          }
+        ]
+      }
+    ],
+    "Notification": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "powershell.exe -Command \"[console]::beep(660,100); Start-Sleep -Milliseconds 30; [console]::beep(660,100); Start-Sleep -Milliseconds 50; [console]::beep(660,100); Start-Sleep -Milliseconds 50; [console]::beep(510,100); Start-Sleep -Milliseconds 30; [console]::beep(660,100); Start-Sleep -Milliseconds 50; [console]::beep(770,150)\" 2>/dev/null || true"
+          }
+        ]
+      }
+    ],
+    "PostCompact": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "echo 'Reminder: Verwende pnpm (nicht npm). Fehlermeldungen auf Deutsch. Kein as-Cast (Ausnahme: as const). console.log verboten — nur console.info/console.warn/console.error. Logging-Prefix: [Router.procedure]. Nach Aenderungen wird Biome automatisch per Hook ausgefuehrt. Bei schema.prisma-Aenderung wird Migration automatisch erstellt.'"
+          }
+        ]
+      }
+    ]
+  },
+  "enabledPlugins": {
+    "claude-mem@thedotmack": true
+  }
+}

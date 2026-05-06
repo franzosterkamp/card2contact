@@ -1,0 +1,26 @@
+name: Bug Report
+description: Report a bug or unexpected behavior
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: Bug Report
+      description: Describe the bug, how to reproduce it, and what you expected
+      placeholder: |
+        ## What happened?
+        The login button doesn't respond when clicked.
+
+        ## Steps to reproduce
+        1. Go to /login
+        2. Enter valid credentials
+        3. Click "Sign In"
+
+        ## Expected behavior
+        Should redirect to dashboard.
+
+        ## Environment
+        Browser: Chrome 120, OS: macOS
+    validations:
+      required: true
